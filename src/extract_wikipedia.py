@@ -1,6 +1,7 @@
 import requests
 import datetime
-import urllib
+import urllib.parse
+from api_utils import get_with_retry
 from google.cloud import bigquery
 
 wiki_records = []
@@ -23,19 +24,27 @@ job = client.query("SELECT article_title " \
 existing_records = job.result()
 existing_titles = {row.article_title for row in existing_records}
 job = client.query("" \
-"SELECT tmdb_id, wikipedia_title " \
-"FROM `streaming-content-analytics.tmdb_raw.movie_wikipedia_mapping`")
+"SELECT DISTINCT wikipedia_title " \
+"FROM `streaming-content-analytics.tmdb_raw.movie_wikipedia_mapping` " \
+"WHERE wikipedia_title IS NOT NULL")
 response = job.result()
 
 for row in response:
     if row.wikipedia_title.replace(" ", "_") in existing_titles:
         print("movie already exists in data.")
         continue
-    wikititle = urllib.parse.quote(row.wikipedia_title)
+    wikititle = urllib.parse.quote(
+        row.wikipedia_title.replace(" ", "_"),
+        safe=""
+    )
     wikilink = "https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia.org/all-access/user/" + wikititle + "/daily/"+fpast+"/"+fpast
-    res = requests.get(wikilink, headers = query_headers)
+    try:
+        res = get_with_retry(wikilink, query_headers)
+    except requests.exceptions.RequestException as e:
+        print(f"Request failed for {row.wikipedia_title}: {e}")
+        continue
     if res.status_code != 200:
-        print(row.wikipedia_title, res.status_code)
+        print(f"{row.wikipedia_title}: HTTP {res.status_code}")
         continue
     data = res.json()
     for item in data["items"]:

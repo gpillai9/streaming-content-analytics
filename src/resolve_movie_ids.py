@@ -1,9 +1,9 @@
 import requests
 import os
-import sys
 from dotenv import load_dotenv
 from google.cloud import bigquery
 from datetime import datetime, timezone
+from api_utils import get_with_retry
 load_dotenv()
 my_api_key = os.getenv("API_TOKEN")
 request_headers = {"Authorization": "Bearer " + my_api_key}
@@ -21,7 +21,7 @@ job = client.query("SELECT DISTINCT SAFE_CAST(movie_id AS STRING) AS movie_id " 
 "AND movie_id NOT IN " \
 "(SELECT tmdb_id " \
 "FROM `streaming-content-analytics.tmdb_raw.movie_mapping_attempts` " \
-"WHERE last_attempt > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY))")
+"WHERE last_attempt > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY) AND status IN ('NO_WIKIDATA_ID', 'NO_ENWIKI_PAGE'))")
 response = job.result()
 for row in response:
     movie_ids.append(row.movie_id)
@@ -31,27 +31,27 @@ unsuccesful_attempts = []
 for id in movie_ids:
     tmdb_link = "https://api.themoviedb.org/3/movie/" + id + "/external_ids"
     try: 
-        response = requests.get(tmdb_link,headers=request_headers, timeout=15)
+        response = get_with_retry(tmdb_link, request_headers)
     except requests.exceptions.RequestException as e:
         print(f"TMDb request failed for movie {id}: {e}")
         dictionary = {"tmdb_id": int(id), "status": "TMDB_API_ERROR", "last_attempt": datetime.now(timezone.utc).isoformat(), "attempt_count":1}
         unsuccesful_attempts.append(dictionary)
         continue
     if response.status_code != 200:
-        print("API request failed for movie " + id + ".")
+        print(f"TMDB request failed for movie {id}: HTTP {response.status_code}")
         dictionary = {"tmdb_id": int(id), "status": "TMDB_API_ERROR", "last_attempt": datetime.now(timezone.utc).isoformat(), "attempt_count":1}
         unsuccesful_attempts.append(dictionary)
         continue
     data = response.json()
     wikidata_id = data.get("wikidata_id")
-    if wikidata_id is None:
+    if not wikidata_id:
         print("No Wikidata ID found for " + id + ".")
         dictionary = {"tmdb_id": int(id), "status": "NO_WIKIDATA_ID", "last_attempt": datetime.now(timezone.utc).isoformat(), "attempt_count":1}
         unsuccesful_attempts.append(dictionary)
         continue
     wikilink = "https://www.wikidata.org/wiki/Special:EntityData/"+wikidata_id+".json"
     try:
-        response2 = requests.get(wikilink, headers=wiki_headers, timeout=15)
+        response2 = get_with_retry(wikilink, wiki_headers)
     except requests.exceptions.RequestException as e:
         print(f"Wikidata request failed for movie {id}: {e}")
         dictionary = {"tmdb_id": int(id), "status": "WIKIDATA_API_ERROR", "last_attempt": datetime.now(timezone.utc).isoformat(), "attempt_count":1}

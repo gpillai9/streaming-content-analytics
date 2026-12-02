@@ -5,6 +5,7 @@ WITH cte AS (
         f.snapshot_date,
         f.popularity_rank,
         f.popularity,
+        f.wikipedia_views,
         LAG(f.popularity_rank) OVER (
             PARTITION BY f.movie_id
             ORDER BY f.snapshot_date
@@ -16,7 +17,11 @@ WITH cte AS (
         LAG(f.snapshot_date) OVER (
             PARTITION BY f.movie_id
             ORDER BY f.snapshot_date
-        ) AS previous_snapshot_date
+        ) AS previous_snapshot_date,
+        LAG(f.wikipedia_views) OVER (
+            PARTITION BY f.movie_id
+            ORDER BY f.snapshot_date
+        ) AS previous_wikipedia_views
     FROM {{ ref('fct_movie_daily') }} f
     LEFT JOIN {{ ref('stg_movie_metadata') }} md
         ON f.movie_id = md.movie_id
@@ -27,6 +32,7 @@ performance AS (
         *,
         previous_rank - popularity_rank AS rank_movement,
         popularity - previous_popularity AS popularity_change,
+        wikipedia_views - previous_wikipedia_views AS wikipedia_views_change,
         DATE_DIFF(
             snapshot_date,
             previous_snapshot_date,
